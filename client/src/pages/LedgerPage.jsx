@@ -15,6 +15,12 @@ export default function LedgerPage({
   const [editingId, setEditingId] = useState(null);
   const [draft, setDraft] = useState(null);
 
+  const [undo, setUndo] = useState(null);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(null), Math.max(0,undo.undoUntil-Date.now()));
+    return () => clearTimeout(timer);
+  }, [undo]);
   const load = () => {
     setLoading(true);
     api
@@ -29,6 +35,7 @@ export default function LedgerPage({
   const startEdit = (item) => {
     setEditingId(item.id);
     setDraft({
+      updatedAt: item.updatedAt,
       amount: String(item.amountCents / 100),
       categoryId: item.categoryId,
       date: item.date,
@@ -43,12 +50,13 @@ export default function LedgerPage({
       return;
     }
     try {
-      await api.updateTransaction(editingId, {
+      setUndo(await api.updateTransaction(editingId, {
+        updatedAt: draft.updatedAt,
         amountCents,
         categoryId: draft.categoryId,
         date: draft.date,
         note: draft.note
-      });
+      }));
       showToast?.('流水已更新，统计已重算');
       setEditingId(null);
       onChanged?.();
@@ -60,7 +68,7 @@ export default function LedgerPage({
   const remove = async (id) => {
     if (!window.confirm('确定删除这笔流水吗？删除后会重新计算本月预算进度。')) return;
     try {
-      await api.deleteTransaction(id);
+      setUndo(await api.deleteTransaction(id,items.find(item => item.id === id).updatedAt));
       showToast?.('已删除');
       onChanged?.();
     } catch (err) {
@@ -77,6 +85,10 @@ export default function LedgerPage({
 
   return (
     <div className="space-y-4">
+      {undo && <button className="rounded-xl bg-slate-800 px-4 py-2 text-white" onClick={async () => {
+        try { await api.undo(undo.undoToken); onChanged?.(); } catch(e) { showToast(e.message); }
+        setUndo(null);
+      }}>撤销上次操作</button>}
       <div className="rounded-2xl bg-white p-5 shadow-card">
         <div className="flex items-center justify-between">
           <div>
@@ -130,7 +142,7 @@ export default function LedgerPage({
                       </p>
                       <p className="text-[11px] text-slate-400">
                         {item.categoryName}
-                        {item.source === 'ai' ? ' · AI 解析' : ' · 手动录入'}
+                        {['ai','llm'].includes(item.source) ? ' · AI 解析' : item.source === 'rule' ? ' · 规则解析' : ' · 手动录入'}
                       </p>
                     </div>
                     <div className="text-right">

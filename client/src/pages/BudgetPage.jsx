@@ -63,9 +63,10 @@ export default function BudgetPage({ month, onSaved, showToast }) {
           if (cancelled) return;
           setTotalCents(300000);
           setCategories(
-            suggestion.categories.map((c) => ({ categoryId: c.categoryId, amountCents: c.amountCents }))
+            suggestion.categories
           );
-          setAiNote('首次使用已按 50/30/20 模板预填，可拖动或微调后保存');
+          setAiNote(suggestion.note);
+          setSource(suggestion.source);
         }
       })
       .catch((err) => showToast?.(err.message))
@@ -80,7 +81,7 @@ export default function BudgetPage({ month, onSaved, showToast }) {
 
   const rows = CATEGORY_META.map((m) => {
     const found = categories.find((c) => c.categoryId === m.id);
-    return { ...m, amountCents: found?.amountCents ?? 0 };
+    return { ...m, basis: found?.basis, amountCents: found?.amountCents ?? 0 };
   });
 
   const sumCents = rows.reduce((sum, c) => sum + c.amountCents, 0);
@@ -108,9 +109,10 @@ export default function BudgetPage({ month, onSaved, showToast }) {
     try {
       const suggestion = await api.suggestBudget(totalCents);
       setCategories(
-        suggestion.categories.map((c) => ({ categoryId: c.categoryId, amountCents: c.amountCents }))
+        suggestion.categories
       );
       setAiNote(suggestion.note);
+      setSource(suggestion.source);
       showToast?.('已生成推荐比例');
     } catch (err) {
       showToast?.(err.message);
@@ -130,7 +132,8 @@ export default function BudgetPage({ month, onSaved, showToast }) {
         month,
         totalCents: sumCents,
         categories: rows.map((c) => ({ categoryId: c.id, amountCents: c.amountCents })),
-        source: aiNote ? 'template' : 'manual'
+        expectedVersion: version,
+        source: aiNote ? source : 'manual'
       });
       showToast?.('预算已保存');
       onSaved?.();
@@ -151,7 +154,7 @@ export default function BudgetPage({ month, onSaved, showToast }) {
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-700">本月预算总额</h2>
           <span className="text-[11px] text-slate-400">
-            {source ? (source === 'ai' || source === 'template' ? '模板建议' : '手动设置') + ` · v${version}` : '未保存'}
+            {version > 0 && source ? (source === 'ai' ? 'AI 建议' : source === 'template' ? '模板建议' : '手动设置') + ` · v${version}` : '未保存'}
           </span>
         </div>
 
@@ -190,7 +193,7 @@ export default function BudgetPage({ month, onSaved, showToast }) {
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-50 text-lg">
                 {cat.emoji}
               </span>
-              <span className="flex-1 text-sm font-medium text-slate-700">{cat.name}</span>
+              <span className="flex-1 text-sm font-medium text-slate-700">{cat.name}{aiNote && cat.basis && <small className="block font-normal text-slate-500">{cat.basis}</small>}</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -202,7 +205,7 @@ export default function BudgetPage({ month, onSaved, showToast }) {
                 <input
                   type="number"
                   min="0"
-                  value={Math.round(cat.amountCents / 100)}
+                  aria-label={cat.name + '预算'} step="0.01" value={cat.amountCents / 100}
                   onChange={(event) =>
                     updateCategory(cat.id, Math.max(0, Math.round(Number(event.target.value || 0) * 100)))
                   }

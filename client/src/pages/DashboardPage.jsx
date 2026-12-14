@@ -83,7 +83,7 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
         <div className="rounded-2xl bg-white p-5 shadow-card">
           <h3 className="text-sm font-semibold text-slate-700">本月流水</h3>
           <p className="mt-3 text-sm text-slate-400">
-            暂无流水。设置预算后，在「记账」页输入一句话即可记录。
+            本月共 {summary.transactionCount} 笔，已支出 {formatCents(summary.totalSpentCents)}。
           </p>
         </div>
       </div>
@@ -113,11 +113,12 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
 
   return (
     <div className="space-y-4">
+      {summary.cachedAt && <p className="text-sm text-slate-600">离线快照 · {new Date(summary.cachedAt).toLocaleString('zh-CN')}</p>}
       {summary.alerts.length > 0 && (
         <div className="space-y-2">
           {summary.alerts.map((alert) => (
             <div
-              key={alert.categoryId}
+              key={alert.id}
               className={cx(
                 'flex items-start gap-3 rounded-2xl border p-3 text-sm',
                 alert.threshold === 100
@@ -130,6 +131,10 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
               <span className="text-lg leading-none">{alert.emoji}</span>
               <div>
                 <p className="font-semibold">{alert.message}</p>
+                <button type="button" className="underline" onClick={async () => {
+                  try { await api.readAlert(alert.id); setSummary(prev => ({...prev, alerts:prev.alerts.filter(a => a.id !== alert.id)})); }
+                  catch (e) { setError(e.message); }
+                }}>标为已读</button>
                 <p className="mt-0.5 text-xs opacity-80">
                   {alert.threshold === 100
                     ? `已超支 ${formatCents(alert.overCents)}，建议先暂停该分类支出`
