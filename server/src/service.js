@@ -13,6 +13,7 @@ import {
   normalizeCandidates,
   nowIso,
   parseWithRules,
+  checkModelExpenses,
   sha256,
   tokenMatches,
   todayISO,
@@ -209,8 +210,9 @@ export class LedgerService {
           source: 'llm',
           inputText: input
         });
+        candidates = checkModelExpenses(candidates, input, ruleResult.date);
         parserMessage = candidates.length
-          ? '模型候选已通过服务端 Schema、金额回指、分类、日期、原文依据与置信度校验；请逐项确认。'
+          ? '模型候选已校验，请逐项核对并补充待确认内容。'
           : '模型未识别到支出，请改用手动记账。';
       } catch (error) {
         if (error instanceof HttpError && error.code === 'TOO_MANY_ITEMS') throw error;

@@ -187,45 +187,89 @@ export function normalizeCandidates(candidates, { defaultDate = todayISO(), sour
   });
 }
 
-/**
- * 规则快速通道以数字为锚点切分，而不是每个逗号分句只取一个数字。
- * 因而「早饭8午饭20」与「打车30，咖啡25，买书68」会拆成多条候选。
- */
+// Keep original offsets for model evidence and for assigning dates to individual entries.
+const numberPattern = /(?<![\d.\-])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\d.])/g;
+const nonExpense = /没(?:有)?(?:买|购|付|花|消费|下单|喝|吃|坐)|未(?:买|购|付|消费|下单|支付)|不(?:买|打算|准备)|取消|作废|退款|退回|退货|退了|退还|返还|报销|收入|收款|到账|入账|转账|转入|转给我|收到|准备|计划|打算|想买|想要|预算|预计|估计|估价|大概|大约|可能|听说|据说|价格|售价|余额|积分|总价是多少|要不要|划算|待支付|待付款|未实际|免单|免费|赠送|AA|下周|明天|如果|假如|假设|要是|询价|报价|问价|多少钱|会不会|是否|怎么样|多少[钱元]|[?？]|[吗么]\s*[。！!]?$/;
+const currency = /^\s*(?:元钱?|块钱?|人民币|RMB|CNY)?[\s，,、。；;！!]*$/i;
+const leading = /^(?:[\s，,。；;、]|顺便|还有|另外|然后|以及|并且)+/;
+const payment = /(?:实付|实际支付|支付|付费|付款|一共花|共花|花费|花|合计|总计|共计|一共|付|消费)(?:了)?$/;
+const expenseLabels = new Map();
+for (const [category, words] of Object.entries(CATEGORY_KEYWORDS)) {
+  for (const word of words) {
+    if (!['买','吃'].includes(word)) expenseLabels.set(word,category);
+  }
+}
+expenseLabels.set('电影票','entertainment');
+
+function expenseLabel(prefix) {
+  // Only a complete, known expense phrase qualifies for the no-model path.
+  const label = prefix.replace(/[\s，,、：:¥￥]/g,'').replace(payment,'')
+    .replace(/^(?:我)?(?:刚刚|刚才)?(?:买了|喝了?|吃了?|乘坐|坐了?|购买了?|交了?|缴了?)?/, '');
+  return expenseLabels.get(label) ?? (label.startsWith('买') ? expenseLabels.get(label.slice(1)) : null);
+}
+
+function scanExpense(text, defaultDate) {
+  const dates = [];
+  const mask = value => ' '.repeat(value.length);
+  let clean = text.replace(/\d{4}[-年]\d{1,2}[-月]\d{1,2}日?|(?<!\d)\d{1,2}月\d{1,2}日|今天|昨天|前天/g, (value, offset) => {
+    const full = /^\d{1,2}月/.test(value) ? defaultDate.slice(0,4)+'年'+value : value;
+    dates.push({offset,date:detectDate(full)});
+    return mask(value);
+  }).replace(/(?<!\d)\d{1,2}[:：]\d{2}(?::\d{2})?/g,mask);
+  clean = clean
+    .replace(/(?:账单编号|账单号|订单编号|订单号|单号|编号|手机号|电话号码|电话|尾号)\s*(?:为|是)?\s*[:：#]?\s*(?:\[隐私号码\]|[A-Za-z0-9][A-Za-z0-9-]*)/g,mask)
+    .replace(/(?:每(?:公斤|[杯件份张个本瓶斤盒次])|单价|原价|标价|报价|优惠券?|折扣|立减)\s*(?:为|是)?\s*[:：¥￥]?\s*\d+(?:\.\d+)?\s*(?:元|块)?/g,mask)
+    .replace(/\d+(?:\.\d+)?\s*(?:元|块)?\s*(?:[/／]|一|每)\s*[杯件份张个本瓶斤盒次]/g,mask)
+    .replace(/\d+(?:\.\d+)?\s*(?:号线|公里数|公斤|千克|公里|分钟|杯|件|份|张|个|本|瓶|斤|盒|次|人|折)/g,mask);
+  return {clean,dates,matches:[...clean.matchAll(numberPattern)], uncertainIntent:nonExpense.test(text)};
+}
+
 export function parseWithRules(text) {
   const defaultDate = todayISO();
-  let activeDate = defaultDate;
-  const dates = [];
-  // Preserve offsets so a date applies only to the following expense.
-  const clean = text.replace(/\d{4}[-年]\d{1,2}[-月]\d{1,2}日?|(?<!\d)\d{1,2}月\d{1,2}日|今天|昨天|前天/g, (value, offset) => {
-    const full = /^\d{1,2}月/.test(value) ? defaultDate.slice(0,4)+'年'+value : value;
-    dates.push({ offset, date: detectDate(full) });
-    return ' '.repeat(value.length);
-  }).replace(/(?<!\d)\d{1,2}[:：]\d{2}(?::\d{2})?/g, value => ' '.repeat(value.length));
+  const {clean,dates,matches,uncertainIntent} = scanExpense(text,defaultDate);
   const candidates = [];
   let previousEnd = 0;
-
-  for (const match of clean.matchAll(/(?<![\d.\-])\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?(?![\d.])|(?<![\d.\-])\d+(?:\.\d{1,2})?(?![\d.])/g)) {
-    while (dates.length && dates[0].offset < match.index) activeDate = dates.shift().date;
-    const rawEvidence = clean.slice(previousEnd, match.index + match[0].length);
-    const evidence = rawEvidence
-      .replace(/^(?:\s|[，,。；;、]|今天|昨天|前天|顺便|还有|另外|然后|以及)+/, '')
-      .trim()
-      .slice(0, 120);
-    const amount = Number(match[0].replaceAll(',', ''));
-    const categoryId = detectCategory(evidence);
-    const inferredConfidence = categoryId ? 0.94 : 0.55;
+  let date = defaultDate;
+  const last = matches.at(-1);
+  const unclearTail = last && !currency.test(clean.slice(last.index+last[0].length));
+  for (const match of matches) {
+    while (dates.length && dates[0].offset <= match.index) date = dates.shift().date;
+    const end = match.index+match[0].length;
+    const prefix = clean.slice(previousEnd,match.index).replace(/^\s*(?:元钱?|块钱?)?/,'').replace(leading,'').trim();
+    const label = expenseLabel(prefix);
+    const certain = label && !uncertainIntent && !unclearTail;
+    const evidence = text.slice(previousEnd,end).replace(leading,'').trim();
     candidates.push({
-      amountCents: Number.isFinite(amount) ? Math.round(amount * 100) : null,
-      amount,
-      categoryId,
-      date: activeDate,
-      evidence,
-      confidence: inferredConfidence
+      amountCents:Math.round(Number(match[0].replaceAll(',',''))*100),
+      categoryId:label || detectCategory(prefix), evidence, date, confidence:certain ? 0.94 : 0.55,
+      ...(!certain && {status:'needs_info',reason:'请核实是否已支出、实付金额及分类'})
     });
-    previousEnd = match.index + match[0].length;
+    previousEnd=end;
   }
+  if (!candidates.length && detectCategory(text) && !uncertainIntent) {
+    candidates.push({amountCents:null,categoryId:detectCategory(text),date,evidence:text,confidence:0});
+  }
+  return {date:defaultDate,candidates:normalizeCandidates(candidates,{defaultDate,source:'rule'})};
+}
 
-  return { date: defaultDate, candidates: normalizeCandidates(candidates, { defaultDate, source: 'rule' }) };
+// A model quoting an actual substring can still quote a quantity, identifier or a negated expense.
+export function checkModelExpenses(items, text, date) {
+  const {matches,uncertainIntent} = scanExpense(text,date);
+  const available = new Set(matches);
+  return items.map(item => {
+    let start = text.indexOf(item.evidence);
+    while (!uncertainIntent && item.evidence && start !== -1) {
+      const end = start + item.evidence.length;
+      const token = [...available].find(m => m.index >= start && m.index+m[0].length <= end
+        && Math.round(Number(m[0].replaceAll(',',''))*100) === item.amountCents);
+      if (token) {
+        available.delete(token);
+        return item;
+      }
+      start = text.indexOf(item.evidence,start+1);
+    }
+    return {...item,status:'needs_info',amountCents:null,reason:'无法从原文确认这笔实际支出，请核对金额及用途'};
+  });
 }
 
 export function newIdentifiers() {
