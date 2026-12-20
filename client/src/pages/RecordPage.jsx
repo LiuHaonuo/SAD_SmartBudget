@@ -54,14 +54,32 @@ export default function RecordPage({ refreshKey, onChanged }) {
     setMessage('');
   }
   async function parse() {
-    const batch = await api.parseText(text,ai);
-    showDraft(batch);
-    setMessage(batch.parserMessage);
-    if (batch.llmStatus === 'failed' && batch.items.length===1) {
-      const item=batch.items[0];
-      setForm({amount:item.amountCents == null ? '' : String(item.amountCents/100),categoryId:item.categoryId || '',date:item.date,note:''});
-      setDraft(null); setManual(true);
-    } else if (!batch.items.length) { setForm(freshForm()); setManual(true); }
+    try {
+      const batch = await api.parseText(text, ai);
+      showDraft(batch);
+      setMessage(batch.parserMessage);
+      if (batch.llmStatus === 'failed' && batch.items.length === 1) {
+        const item = batch.items[0];
+        setForm({
+          amount: item.amountCents == null ? '' : String(item.amountCents / 100),
+          categoryId: item.categoryId || '',
+          date: item.date,
+          note: ''
+        });
+        setDraft(null);
+        setManual(true);
+      } else if (!batch.items.length) {
+        setForm({ ...freshForm(), note: text.slice(0, 100) });
+        setDraft(null);
+        setManual(true);
+        setMessage(batch.parserMessage || '没有识别到有效消费，已切换到手动表单，请补充金额和分类。');
+      }
+    } catch (err) {
+      setForm({ ...freshForm(), note: text.slice(0, 100) });
+      setDraft(null);
+      setManual(true);
+      setMessage('解析服务暂时不可用，已切换到手动表单，并保留你刚才输入的内容，请核对后填写金额和分类。');
+    }
   }
   async function saveChanges() {
     const updated = await api.updateBatch(draft.batchId,{candidateVersion:draft.candidateVersion,
@@ -104,7 +122,7 @@ export default function RecordPage({ refreshKey, onChanged }) {
         <textarea className={inputStyle} aria-label="消费描述" rows={3} maxLength={200} placeholder="例如：早饭8，午饭20，地铁3" value={text} onChange={e=>setText(e.target.value)}/>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="text-xs text-slate-600"><input type="checkbox" checked={ai} onChange={e=>{setAI(e.target.checked);localStorage.setItem('smartbudget.ai',e.target.checked?'on':'off');}}/> 允许 AI 辅助</label>
-          <button disabled={!text.trim()} className={primary} onClick={()=>run(parse)}>解析消费</button>
+          <button disabled={!text.trim() || busy} className={primary} onClick={()=>run(parse)}>{busy ? '解析中…' : '解析消费'}</button>
         </div>
       </>}
       </fieldset>
@@ -113,16 +131,26 @@ export default function RecordPage({ refreshKey, onChanged }) {
     {draft && !manual && <fieldset disabled={busy} className="space-y-3 rounded-2xl bg-white p-5 shadow-card">
       <h2 className="font-bold">核对候选 <span className="text-sm font-normal text-slate-500">{rows.length} 笔 · {({llm:'AI 建议',rule:'规则解析',manual:'手动录入'})[draft.source]}</span></h2>
       {rows.map(r=><div key={r.itemId} className="space-y-2 border-b border-slate-200 pb-4">
-        <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={r.selected} disabled={r.status!=='valid'} onChange={e=>change(r.itemId,'selected',e.target.checked)}/>第 {r.itemId} 笔 · {r.evidence}</label>
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={r.selected} disabled={r.status!=='valid'} onChange={e=>change(r.itemId,'selected',e.target.checked)}/>
+          第 {r.itemId} 笔 · {r.evidence}
+          {r.status === 'needs_info' && <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">需补充核对</span>}
+        </label>
         {r.reason && <p className="text-xs text-amber-800">{r.reason}</p>}
+        {r.status !== 'valid' && !r.dirty && (
+          <div className="space-y-2">
+            <p className="text-xs text-slate-600">请核对下方内容：如果金额、分类、日期都没问题，可直接点“确认无误”；如需修改，改完后点“提交核对并重新校验”。</p>
+            <button type="button" className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white" onClick={() => change(r.itemId, 'dirty', true)}>确认无误</button>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs">金额（元）<input className={inputStyle} type="number" min=".01" step=".01" value={r.amount} onChange={e=>change(r.itemId,'amount',e.target.value)}/></label>
           <label className="text-xs">分类<select className={inputStyle} value={r.categoryId ?? ''} onChange={e=>change(r.itemId,'categoryId',e.target.value)}><option value="">请确认分类</option>{CATEGORY_META.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         </div>
         <label className="block text-xs">日期<input className={inputStyle} type="date" value={r.date} onChange={e=>change(r.itemId,'date',e.target.value)}/></label>
       </div>)}
-      {rows.some(r=>r.dirty) ? <button className={primary} onClick={()=>run(saveChanges)}>保存修改并校验</button> :
-        <button disabled={!rows.some(r=>r.selected)} className={primary} onClick={()=>run(submit)}>确认入账 {rows.filter(r=>r.selected).length} 笔</button>}
+      {rows.some(r=>r.dirty) ? <button disabled={busy} className={primary} onClick={()=>run(saveChanges)}>{busy ? '校验中…' : '提交核对并重新校验'}</button> :
+        <button disabled={!rows.some(r=>r.selected) || busy} className={primary} onClick={()=>run(submit)}>{busy ? '提交中…' : `确认入账 ${rows.filter(r=>r.selected).length} 笔`}</button>}
     </fieldset>}
     {pending>0 && <section className="rounded-2xl bg-white p-4">待同步 {pending} 批 <button className={secondary} onClick={()=>run(async()=>{await retryPending();setMessage('同步完成');})}>重试同步</button></section>}
     {summary && <section className="flex justify-between rounded-2xl bg-slate-800 p-5 text-white"><span>本月已用</span><strong>{formatCents(summary.totalSpentCents)} · {summary.transactionCount} 笔</strong></section>}
