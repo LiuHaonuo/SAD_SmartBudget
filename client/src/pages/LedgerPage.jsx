@@ -85,6 +85,22 @@ export default function LedgerPage({
 
   return (
     <div className="space-y-4">
+      <section className="flex items-center justify-between gap-3 rounded-2xl border border-brand-100 bg-brand-50/70 p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-800">导出本地账本</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            JSON 包含预算、流水、版本历史和告警；CSV 导出全部流水。当前原型为单账本，尚无账号隔离。
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col gap-2">
+          <a href="/api/export" download className="rounded-xl bg-brand-600 px-3 py-2 text-center text-sm font-semibold text-white">
+            JSON
+          </a>
+          <a href="/api/export.csv" download className="rounded-xl border border-brand-300 bg-white px-3 py-2 text-center text-sm font-semibold text-brand-700">
+            流水 CSV
+          </a>
+        </div>
+      </section>
       {undo && <button className="rounded-xl bg-slate-800 px-4 py-2 text-white" onClick={async () => {
         try { await api.undo(undo.undoToken); onChanged?.(); } catch(e) { showToast(e.message); }
         setUndo(null);

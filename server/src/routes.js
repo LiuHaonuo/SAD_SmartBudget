@@ -5,6 +5,7 @@ import { CATEGORIES, CATEGORY_MAP } from './categories.js';
 import { LedgerService } from './service.js';
 import { makeLlmParser } from './llm.js';
 import { suggestBudget } from './suggest.js';
+import { exportLedger, exportTransactionsCsv } from './export.js';
 import { currentMonth, daysLeftInMonth, HttpError, isReasonableDate, MAX_AMOUNT_CENTS } from './domain.js';
 
 export const router = Router();
@@ -14,6 +15,24 @@ const asyncRoute = handler => (req, res, next) => Promise.resolve(handler(req, r
 
 router.get('/health', (_req, res) => res.json({ ok: true, month: currentMonth(), llmConfigured: Boolean(ledger.llmParser) }));
 router.get('/categories', (_req, res) => res.json(CATEGORIES));
+router.get('/export', (_req, res) => {
+  const payload = exportLedger(db);
+  const date = payload.exportedAt.slice(0, 10);
+  res.set({
+    'Cache-Control': 'no-store',
+    'Content-Disposition': `attachment; filename="smartbudget-export-${date}.json"; filename*=UTF-8''smartbudget-export-${date}.json`
+  });
+  res.type('application/json').send(JSON.stringify(payload, null, 2));
+});
+router.get('/export.csv', (_req, res) => {
+  const payload = exportTransactionsCsv(db);
+  const date = payload.exportedAt.slice(0, 10);
+  res.set({
+    'Cache-Control': 'no-store',
+    'Content-Disposition': `attachment; filename="smartbudget-transactions-${date}.csv"`
+  });
+  res.type('text/csv; charset=utf-8').send(payload.content);
+});
 router.get('/budget', (req, res) => res.json(ledger.getBudget(req.query.month)));
 router.put('/budget', (req, res) => {
   if (!['ai','manual','template'].includes(req.body.source ?? 'manual')) fail(400, '预算来源无效');

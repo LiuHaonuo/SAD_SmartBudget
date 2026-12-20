@@ -55,6 +55,13 @@ db.exec(`
     created_at TEXT NOT NULL,
     UNIQUE (month, category_id, threshold)
   );
+
+  CREATE TABLE IF NOT EXISTS export_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exported_at TEXT NOT NULL,
+    format TEXT NOT NULL DEFAULT 'json',
+    record_counts TEXT NOT NULL
+  );
 `);
 export function inTransaction(db, operation) {
   db.exec('BEGIN IMMEDIATE');
@@ -72,6 +79,8 @@ inTransaction(db, () => {
   const columns = db.prepare('PRAGMA table_info(transactions)').all().map(c => c.name);
   if (!columns.includes('batch_id')) db.exec('ALTER TABLE transactions ADD COLUMN batch_id TEXT');
   if (!columns.includes('item_id')) db.exec('ALTER TABLE transactions ADD COLUMN item_id INTEGER');
+  const exportColumns = db.prepare('PRAGMA table_info(export_audit)').all().map(c => c.name);
+  if (!exportColumns.includes('format')) db.exec("ALTER TABLE export_audit ADD COLUMN format TEXT NOT NULL DEFAULT 'json'");
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_batch_item ON transactions(batch_id,item_id);
     CREATE TABLE IF NOT EXISTS undo_actions(

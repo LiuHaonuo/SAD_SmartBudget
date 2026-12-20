@@ -100,3 +100,37 @@ test('混合日期、隐私号码及真实模型适配器的可替换边界',asy
   assert.equal(fallback.llmStatus,'failed');
   assert.equal(fallback.items[0].amountCents,2000);
 });
+
+test('UC-10: 下载完整单账本数据并留下导出审计记录',async () => {
+  const entry=await call('/transactions','POST',{
+    amountCents:1234,categoryId:'other',date:todayISO(),note:'=HYPERLINK("test") 账本导出样本'
+  },201);
+  await call('/transactions/'+entry.id,'DELETE',{updatedAt:entry.updatedAt});
+  const response=await fetch(url+'/export');
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/application\/json/);
+  assert.match(response.headers.get('content-disposition'),/attachment; filename="smartbudget-export-/);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const payload=await response.json();
+  assert.equal(payload.schemaVersion,1);
+  assert.match(payload.scope,/没有账号与多用户数据隔离/);
+  assert.ok(payload.budgets.length>0);
+  assert.ok(payload.budgetHistory.length>0);
+  assert.equal(payload.recordCounts.budgetHistory,payload.budgetHistory.length);
+  assert.ok(payload.transactions.some(item=>item.id===entry.id
+    && item.amountCents===1234 && item.categoryId==='other' && item.deletedAt));
+  assert.equal(payload.recordCounts.transactions,payload.transactions.length);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM export_audit WHERE format='json'").get().n,1);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT record_counts FROM export_audit WHERE format='json'").get().record_counts),payload.recordCounts);
+
+  const csvResponse=await fetch(url+'/export.csv');
+  assert.equal(csvResponse.status,200);
+  assert.match(csvResponse.headers.get('content-disposition'),/attachment; filename="smartbudget-transactions-.*\.csv"/);
+  const csvBytes=new Uint8Array(await csvResponse.arrayBuffer());
+  assert.deepEqual([...csvBytes.slice(0,3)],[0xef,0xbb,0xbf]);
+  const csv=new TextDecoder('utf-8').decode(csvBytes);
+  assert.ok(csv.includes('金额（分）'));
+  assert.ok(csv.includes('账本导出样本'));
+  assert.ok(csv.includes("'=HYPERLINK"));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM export_audit WHERE format='csv'").get().n,1);
+});
