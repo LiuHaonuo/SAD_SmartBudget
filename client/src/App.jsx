@@ -55,6 +55,7 @@ export default function App() {
             refreshKey={refreshKey}
             onNavigate={navigate}
             onOpenCategory={openCategory}
+            showToast={showToast}
           />
         )}
 

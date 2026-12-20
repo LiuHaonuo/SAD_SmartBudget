@@ -25,28 +25,60 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [slowNotice, setSlowNotice] = useState('');
 
   useEffect(() => {
     let cancelled = false;
+    let fallbackShown = false;
     setLoading(true);
     setError('');
+    setSlowNotice('');
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const key = 'smartbudget.summary.' + month;
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || 'null');
+        if (saved?.summary) {
+          fallbackShown = true;
+          setSummary({ ...saved.summary, cachedAt: saved.at });
+          setSlowNotice('实时摘要加载较慢，当前先展示上次缓存的摘要（非实时结果）；页面仍会在后台继续尝试获取最新数据。');
+          setLoading(false);
+          return;
+        }
+      } catch {
+        // 本地缓存解析失败时继续走超时报错
+      }
+      setError('摘要加载超时，可能是服务繁忙，请稍后重新加载。记账功能不受影响。');
+      setLoading(false);
+    }, 5000);
 
     api
       .getSummary(month)
       .then((data) => {
-        if (!cancelled) setSummary(data);
+        if (!cancelled) {
+          clearTimeout(timer);
+          setSummary(data);
+          setSlowNotice('');
+          setLoading(false);
+        }
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          clearTimeout(timer);
+          if (!fallbackShown) {
+            setError(err.message);
+            setLoading(false);
+          }
+        }
       });
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [month, refreshKey]);
+  }, [month, refreshKey, reloadKey]);
 
   if (loading) return <Skeleton />;
 
@@ -54,7 +86,21 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
     return (
       <div className="rounded-2xl bg-white p-6 text-center shadow-card">
         <p className="text-sm text-red-500">{error}</p>
-        <p className="mt-2 text-xs text-slate-400">请确认后端服务已在 3001 端口启动</p>
+        <p className="mt-2 text-xs text-slate-500">
+          可能是网络波动或服务暂时繁忙，可以稍后重新加载。
+        </p>
+        {import.meta.env.DEV && (
+          <p className="mt-1 text-xs text-slate-400">
+            本地调试提示：请确认后端服务已在 3001 端口启动
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => setReloadKey((k) => k + 1)}
+          className="mt-4 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white"
+        >
+          重新加载
+        </button>
       </div>
     );
   }
@@ -64,6 +110,11 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
   if (!summary.hasBudget) {
     return (
       <div className="space-y-4">
+        {slowNotice && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            {slowNotice}
+          </div>
+        )}
         <div className="rounded-2xl bg-white p-6 text-center shadow-card">
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-3xl">
             🎯
@@ -113,7 +164,16 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
 
   return (
     <div className="space-y-4">
-      {summary.cachedAt && <p className="text-sm text-slate-600">离线快照 · {new Date(summary.cachedAt).toLocaleString('zh-CN')}</p>}
+      {slowNotice && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+          {slowNotice}
+        </div>
+      )}
+      {!slowNotice && summary.cachedAt && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+          当前显示的是离线缓存摘要（{new Date(summary.cachedAt).toLocaleString('zh-CN')}），不是实时结果。联网后重新加载可获取最新数据。
+        </div>
+      )}
       {summary.alerts.length > 0 && (
         <div className="space-y-2">
           {summary.alerts.map((alert) => (
@@ -132,8 +192,12 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
               <div>
                 <p className="font-semibold">{alert.message}</p>
                 <button type="button" className="underline" onClick={async () => {
-                  try { await api.readAlert(alert.id); setSummary(prev => ({...prev, alerts:prev.alerts.filter(a => a.id !== alert.id)})); }
-                  catch (e) { setError(e.message); }
+                  try {
+                    await api.readAlert(alert.id);
+                    setSummary(prev => ({ ...prev, alerts: prev.alerts.filter(a => a.id !== alert.id) }));
+                  } catch (e) {
+                    showToast?.(e.message || '标记失败，请稍后重试');
+                  }
                 }}>标为已读</button>
                 <p className="mt-0.5 text-xs opacity-80">
                   {alert.threshold === 100
