@@ -67,14 +67,20 @@ router.get('/transactions', (req, res) => {
 router.post('/transactions', (req, res) => {
   const entry = { note: '', ...req.body };
   validateEntry(entry);
-  const result = inTransaction(db, () => {
-    const stamp = new Date().toISOString();
-    const id = Number(db.prepare(`INSERT INTO transactions(amount_cents,category_id,date,note,source,created_at,updated_at)
-      VALUES (?,?,?,?, 'manual',?,?)`).run(entry.amountCents,entry.categoryId,entry.date,entry.note,stamp,stamp).lastInsertRowid);
-    recalculate([entry.date], 'manual:' + id);
-    return { ...entry, id, updatedAt: stamp, createdAt: stamp, source:'manual', categoryName:CATEGORY_MAP.get(entry.categoryId)?.name ?? '未分类' };
-  });
-  res.status(201).json(result);
+  const { transactionId, committedAt } = inTransaction(db, () => ledger.insertManualEntry(entry));
+  res.status(201).json({ ...entry, id: transactionId, updatedAt: committedAt, createdAt: committedAt,
+    source: 'manual', categoryName: CATEGORY_MAP.get(entry.categoryId)?.name ?? '未分类' });
+});
+
+router.post('/offline/manual-entries', (req, res) => {
+  const { operationId, amountCents, categoryId, date, note = '' } = req.body ?? {};
+  if (typeof operationId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(operationId)) {
+    throw new HttpError(400, 'INVALID_OPERATION_ID', 'operationId 必须是有效的 UUID');
+  }
+  const entry = { amountCents, categoryId, date, note };
+  validateEntry(entry);
+  if (!CATEGORY_MAP.has(categoryId)) fail(400, '请选择分类');
+  res.json(ledger.syncOfflineEntry(operationId, entry));
 });
 
 function recalculate(dates, eventId) {

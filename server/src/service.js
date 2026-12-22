@@ -513,6 +513,44 @@ export class LedgerService {
     return inserted;
   }
 
+  // 调用方在同一事务中处理流水和可能需要保存的同步回执。
+  insertManualEntry({ amountCents, categoryId, date, note }) {
+    const committedAt = nowIso();
+    const result = this.db.prepare(`
+      INSERT INTO transactions(amount_cents,category_id,date,note,source,created_at,updated_at)
+      VALUES (?,?,?,?,'manual',?,?)
+    `).run(amountCents, categoryId, date, note, committedAt, committedAt);
+    const transactionId = Number(result.lastInsertRowid);
+    const summary = this.getSummary(date.slice(0, 7));
+    const newAlerts = this.createAlertEvents(summary, 'manual:' + transactionId, null);
+    return { transactionId, committedAt, newAlerts };
+  }
+
+  syncOfflineEntry(operationId, entry) {
+    const { amountCents, categoryId, date, note } = entry;
+    const requestHash = sha256(JSON.stringify([amountCents, categoryId, date, note]));
+    return inTransaction(this.db, () => {
+      const saved = this.db.prepare(
+        'SELECT request_hash, result_json FROM offline_manual_entries WHERE operation_id = ?'
+      ).get(operationId);
+      if (saved) {
+        if (saved.request_hash !== requestHash) {
+          throw new HttpError(409, 'IDEMPOTENCY_MISMATCH', '该操作编号已用于另一笔内容不同的流水');
+        }
+        return { ...JSON.parse(saved.result_json), idempotentReplay: true };
+      }
+
+      const receipt = {
+        operationId, status: 'committed', transactionCount: 1, totalCents: amountCents,
+        ...this.insertManualEntry(entry), idempotentReplay: false
+      };
+      this.db.prepare(`
+        INSERT INTO offline_manual_entries(operation_id, request_hash, result_json) VALUES (?,?,?)
+      `).run(operationId, requestHash, JSON.stringify(receipt));
+      return receipt;
+    });
+  }
+
   commitBatch(batchId, { confirmToken, candidateVersion, itemIds }) {
     const initial = this.getBatchRow(batchId);
     // 先证明确认令牌归属，已提交结果也不能仅凭猜到的 batchId 重复读取。

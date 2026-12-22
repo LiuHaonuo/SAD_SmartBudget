@@ -11,7 +11,7 @@
     "build": "npm run build -w smartbudget-client",
     "start": "npm run start -w smartbudget-server",
     "preview": "npm run build && npm start",
-    "test": "node --test server/test/acceptance.test.js server/test/r01.test.js server/test/uc02-uc10.test.js"
+    "test": "node --test server/test/acceptance.test.js server/test/r01.test.js server/test/uc02-uc10.test.js server/test/offline.test.js"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

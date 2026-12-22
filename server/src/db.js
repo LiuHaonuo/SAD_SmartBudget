@@ -47,6 +47,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_transactions_month ON transactions (date);
   CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category_id);
 
+  CREATE TABLE IF NOT EXISTS offline_manual_entries (
+    operation_id TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
+    request_hash TEXT NOT NULL,
+    result_json TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS alert_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     month TEXT NOT NULL,
