@@ -12,6 +12,7 @@ async function request(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data?.error || `请求失败（${response.status}）`);
     error.status = response.status;
+    if (data?.code) error.code = data.code;
     throw error;
   }
   return data;
@@ -54,5 +55,6 @@ export const api = {
   parseText: (text,useAI) => request('/parse', {method:'POST',body:JSON.stringify({text,useAI})}),
   manual: entry => request('/batches/manual', {method:'POST',body:JSON.stringify(entry)}),
   updateBatch: (id,body) => request('/batches/'+id,{method:'PATCH',body:JSON.stringify(body)}),
-  commit: (id,body) => request('/batches/'+id+'/commit',{method:'POST',body:JSON.stringify(body)})
+  commit: (id,body) => request('/batches/'+id+'/commit',{method:'POST',body:JSON.stringify(body)}),
+  syncOfflineManual: (entry) => request('/offline/manual-entries', { method: 'POST', body: JSON.stringify(entry) })
 };
