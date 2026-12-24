@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanup } from './db.js';
 import { router } from './routes.js';
 
 const app = express();
@@ -16,6 +17,7 @@ app.use((req, _res, next) => {
 });
 
 app.use('/api', router);
+app.use('/api', (_req,res) => res.status(404).json({error:'接口不存在'}));
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDist = path.resolve(__dirname, '../../client/dist');
@@ -29,10 +31,14 @@ if (fs.existsSync(clientDist)) {
 }
 
 app.use((err, _req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ error: '服务内部错误' });
+  const status = err.status || 500;
+  if (status >= 500) console.error('请求失败', err.code || err.name);
+  const message = err.type === 'entity.parse.failed' ? 'JSON 格式错误' : err.message;
+  res.status(status).json({ error: status >= 500 ? '服务内部错误' : message, code: err.code });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+cleanup();
+setInterval(cleanup, 3600000).unref();
+app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
   console.log(`SmartBudget API listening on http://localhost:${PORT}`);
 });

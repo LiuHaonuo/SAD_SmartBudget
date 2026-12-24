@@ -1,13 +1,9 @@
-export function currentMonth() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+export function todayISO() {
+  return new Date(Date.now()+8*3600000).toISOString().slice(0,10);
 }
 
-export function todayISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
+export function currentMonth() {
+  return todayISO().slice(0,7);
 }
 
 export function monthLabel(month) {
