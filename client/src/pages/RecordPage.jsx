@@ -7,7 +7,8 @@ import {
   getOfflineManualSummary,
   enqueueOfflineManual,
   syncOfflineManualQueue,
-  removeOfflineManualRecord
+  removeOfflineManualRecord,
+  consumeOfflineSyncNotice
 } from '../lib/offlineManualQueue';
 
 const inputStyle = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm';
@@ -38,6 +39,14 @@ export default function RecordPage({ refreshKey, onChanged, showToast }) {
     setOfflineSummary(getOfflineManualSummary());
   }, []);
 
+  const announceSyncResult = useCallback((result) => {
+    if (!result || !(result.syncedCount > 0)) return;
+    const alertText = result.alerts?.length
+      ? '。' + result.alerts.map((a) => a.message).join('、')
+      : '';
+    setMessage(`已入账 ${result.syncedCount} 笔，共 ${formatCents(result.totalCents)}${alertText}`);
+  }, []);
+
   useEffect(() => {
     let active = true;
     api
@@ -60,11 +69,23 @@ export default function RecordPage({ refreshKey, onChanged, showToast }) {
       }
       setPending(pendingCount());
       setOfflineSummary(getOfflineManualSummary());
-      onChanged();
     };
     window.addEventListener('budget-sync', changed);
     return () => window.removeEventListener('budget-sync', changed);
-  }, [onChanged]);
+  }, []);
+
+  useEffect(() => {
+    // 自动同步可能在当前页/后台完成：事件用于已挂载页面，缓存的 notice 用于首次进入记账页时补展示。
+    const pendingNotice = consumeOfflineSyncNotice();
+    if (pendingNotice) announceSyncResult(pendingNotice);
+    const onSynced = (event) => {
+      consumeOfflineSyncNotice();
+      announceSyncResult(event.detail);
+      refreshOfflineSummary();
+    };
+    window.addEventListener('offline-manual-sync', onSynced);
+    return () => window.removeEventListener('offline-manual-sync', onSynced);
+  }, [announceSyncResult, refreshOfflineSummary]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -150,6 +171,11 @@ export default function RecordPage({ refreshKey, onChanged, showToast }) {
         );
       }
     } catch (err) {
+      // 4xx 是明确的输入问题（例如超过 5 笔），应提示用户按原因修正，不能伪装成服务故障并切走。
+      if (err.status && err.status < 500) {
+        setMessage(err.message || '输入内容需要调整后重试');
+        return;
+      }
       setForm({ ...freshForm(), note: text.slice(0, 100) });
       setDraft(null);
       setManual(true);
@@ -221,10 +247,7 @@ export default function RecordPage({ refreshKey, onChanged, showToast }) {
         return;
       }
       if (result.syncedCount > 0) {
-        const alertText = result.alerts?.length
-          ? '。' + result.alerts.map((a) => a.message).join('、')
-          : '';
-        setMessage(`已入账 ${result.syncedCount} 笔，共 ${formatCents(result.totalCents)}${alertText}`);
+        announceSyncResult(result);
       } else if (manualClick) {
         if (result.failedCount > 0) {
           setMessage('仍有同步失败的记录，请查看原因并在核对后移除。');

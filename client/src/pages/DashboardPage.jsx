@@ -59,6 +59,8 @@ export default function DashboardPage({ month, refreshKey, onNavigate, onOpenCat
       .then((data) => {
         if (!cancelled) {
           clearTimeout(timer);
+          // 5 秒后可能已显示超时错误；迟到的成功响应必须清掉错误并展示最新摘要。
+          setError('');
           setSummary(data);
           setSlowNotice('');
           setLoading(false);

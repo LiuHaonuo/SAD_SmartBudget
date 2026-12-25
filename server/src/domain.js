@@ -161,7 +161,11 @@ export function normalizeCandidates(candidates, { defaultDate = todayISO(), sour
     const issues = [];
     // 已经由服务端判为不可信的候选，不能在后续流水线中无审核“变好”。
     // 人工编辑会显式清除这两个字段，再执行完全相同的新一轮校验。
-    if (candidate.status === 'needs_info') issues.push(candidate.reason || '前次校验未通过');
+    if (candidate.status === 'needs_info') {
+      for (const part of String(candidate.reason || '前次校验未通过').split('；')) {
+        if (part.trim()) issues.push(part.trim());
+      }
+    }
 
     if (amountCents === null) issues.push('金额缺失或不合法');
     else if (!hasAmountEvidence(amountCents, evidence)) issues.push('金额无法回指原文');
@@ -172,24 +176,25 @@ export function normalizeCandidates(candidates, { defaultDate = todayISO(), sour
       issues.push('依据不是本次原文的精确片段');
     }
     if (confidence < 0.8) issues.push('置信度低于 0.8');
+    const uniqueIssues = [...new Set(issues)];
 
     return {
       itemId: Number.isInteger(candidate.itemId) && candidate.itemId > 0 ? candidate.itemId : index + 1,
-      amountCents: source === 'llm' && issues.some(issue => issue.includes('回指原文') || issue.includes('精确片段')) ? null : amountCents,
+      amountCents: source === 'llm' && uniqueIssues.some(issue => issue.includes('回指原文') || issue.includes('精确片段')) ? null : amountCents,
       categoryId,
       categoryName: categoryId ? CATEGORY_MAP.get(categoryId).name : '待确认',
       date: isValidDate(date) ? date : defaultDate,
       evidence,
       confidence,
-      status: issues.length === 0 ? 'valid' : 'needs_info',
-      reason: issues.join('；') || null
+      status: uniqueIssues.length === 0 ? 'valid' : 'needs_info',
+      reason: uniqueIssues.join('；') || null
     };
   });
 }
 
 // Keep original offsets for model evidence and for assigning dates to individual entries.
 const numberPattern = /(?<![\d.\-])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\d.])/g;
-const nonExpense = /没(?:有)?(?:买|购|付|花|消费|下单|喝|吃|坐)|未(?:买|购|付|消费|下单|支付)|不(?:买|打算|准备)|取消|作废|退款|退回|退货|退了|退还|返还|报销|收入|收款|到账|入账|转账|转入|转给我|收到|准备|计划|打算|想买|想要|预算|预计|估计|估价|大概|大约|可能|听说|据说|价格|售价|余额|积分|总价是多少|要不要|划算|待支付|待付款|未实际|免单|免费|赠送|AA|下周|明天|如果|假如|假设|要是|询价|报价|问价|多少钱|会不会|是否|怎么样|多少[钱元]|[?？]|[吗么]\s*[。！!]?$/;
+const nonExpense = /没(?:有)?(?:买|购|付|花|消费|下单|喝|吃|坐)|未(?:买|购|付|消费|下单|支付)|不(?:买|打算|准备)|取消|作废|退款|退回|退货|退了|退还|返还|报销|收入|收款|到账|入账|转账|转入|转给我|收到|准备|计划|打算|想买|想要|预算|预计|估计|估价|大概|大约|可能|听说|据说|价格|售价|余额|积分|总价是多少|要不要|划算|待支付|待付款|未实际|免单|免费|赠送|AA|下周|明天|如果|假如|假设|要是|询价|报价|问价|多少钱|会不会|是否|怎么样|多少[钱元]|红包|满减|返现|返利|优惠(?!后)|退(?:给|还)?我|退\s*\d|转给|转回|转我|[?？]|[吗么]\s*[。！!]?$/;
 const currency = /^\s*(?:元钱?|块钱?|人民币|RMB|CNY)?[\s，,、。；;！!]*$/i;
 const leading = /^(?:[\s，,。；;、]|顺便|还有|另外|然后|以及|并且)+/;
 const payment = /(?:实付|实际支付|支付|付费|付款|一共花|共花|花费|花|合计|总计|共计|一共|付|消费)(?:了)?$/;
@@ -220,7 +225,9 @@ function scanExpense(text, defaultDate) {
     .replace(/(?:账单编号|账单号|订单编号|订单号|单号|编号|手机号|电话号码|电话|尾号)\s*(?:为|是)?\s*[:：#]?\s*(?:\[隐私号码\]|[A-Za-z0-9][A-Za-z0-9-]*)/g,mask)
     .replace(/(?:每(?:公斤|[杯件份张个本瓶斤盒次])|单价|原价|标价|报价|优惠券?|折扣|立减)\s*(?:为|是)?\s*[:：¥￥]?\s*\d+(?:\.\d+)?\s*(?:元|块)?/g,mask)
     .replace(/\d+(?:\.\d+)?\s*(?:元|块)?\s*(?:[/／]|一|每)\s*[杯件份张个本瓶斤盒次]/g,mask)
-    .replace(/\d+(?:\.\d+)?\s*(?:号线|公里数|公斤|千克|公里|分钟|杯|件|份|张|个|本|瓶|斤|盒|次|人|折)/g,mask);
+    .replace(/\d+(?:\.\d+)?\s*(?:号线|公里数|公斤|千克|公里|分钟|杯|件|份|张|个|本|瓶|斤|盒|次|人|折)/g,mask)
+    // “标价 25 元，实付 20 元”：在编号/数量/单价已遮蔽后，实付前的金额不是实付金额，再遮蔽。
+    .replace(/(?<!\d)\d+(?:\.\d{1,2})?\s*(?:元|块)?\s*[，,、；;]?\s*(?=(?:实付|实际支付|实际付款|实际付了?|最终支付))/g,mask);
   return {clean,dates,matches:[...clean.matchAll(numberPattern)], uncertainIntent:nonExpense.test(text)};
 }
 

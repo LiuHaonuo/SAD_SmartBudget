@@ -74,6 +74,8 @@ export default function LedgerPage({
       onChanged?.();
     } catch (err) {
       showToast?.(err.message || '保存失败，请稍后重试');
+      // 409 表示本页的 updatedAt 已过期：重新加载最新流水，避免用户拿旧版本反复重试。
+      if (err.status === 409) load();
     } finally {
       setBusy(false);
     }

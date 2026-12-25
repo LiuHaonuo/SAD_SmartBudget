@@ -36,6 +36,11 @@ const examples = [
   ['咖啡会员余额25', []],
   ['充电20', []],
   ['咖啡和书一共花68元', []],
+  ['咖啡25元，实付20元', [[2000,'food']]],
+  ['咖啡25元，实际支付20元', [[2000,'food']]],
+  ['退我5元', []],
+  ['退5元', []],
+  ['转我10元', []],
 ];
 
 function confirmed(batch) {
@@ -87,6 +92,16 @@ test('R-01 / 模型替身：校验所引用数字的角色与原句意图', asyn
     assert.deepEqual(confirmed(batch),valid ? [[amount*100,'food']] : [],text);
     if (!valid) assert.equal(batch.items[0].amountCents,null,text);
   }
+  // 实付场景下，模型若引用“实付前”的原价/标价也必须被拒绝；正确引用实付金额才放行。
+  const { checkModelExpenses, todayISO } = await import('../src/domain.js');
+  const blocked = checkModelExpenses([
+    { amountCents:2500, categoryId:'food', date:todayISO(), evidence:'咖啡25元', confidence:0.99, status:'valid' }
+  ], '咖啡25元，实付20元', todayISO());
+  assert.equal(blocked[0].status,'needs_info');
+  const allowed = checkModelExpenses([
+    { amountCents:2000, categoryId:'food', date:todayISO(), evidence:'实付20元', confidence:0.99, status:'valid' }
+  ], '咖啡25元，实付20元', todayISO());
+  assert.equal(allowed[0].status,'valid');
 });
 test('R-01 / 模型故障：回退后仍按规则阻止不确定支出', async () => {
   const service = new LedgerService(db,{llmParser:async () => { throw new Error('离线'); }});
