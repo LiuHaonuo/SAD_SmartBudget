@@ -33,6 +33,10 @@ test('预算、候选选择、幂等、阈值、乐观锁、软删除和撤销�
   assert.equal((await call('/budget','PUT',budget)).version,1);
   assert.equal((await call('/budget','PUT',budget)).version,1);
   await call('/budget','PUT',{...budget, source:'template'},409);
+  // 缺少 expectedVersion 不能绕过乐观锁，也不得覆盖当前预算。
+  await call('/budget','PUT',{month,totalCents:10000,categories:suggestion.categories},400);
+  assert.equal((await call('/budget?month='+month)).version,1);
+  assert.equal((await call('/budget?month='+month)).totalCents,10000);
   const draft=await parse('早饭8午饭30');
   assert.equal(draft.items.length,2);
   assert.equal((await call('/summary')).transactionCount,0);
@@ -78,7 +82,12 @@ test('不确定分类经过人工校验；错误金额、日期、旧令牌均�
   await call('/parse','POST',{text:'早饭1午饭2晚饭3打车4电影5买书6'},422);
   await call('/transactions','POST',{date:'2999-01-01',amountCents:12,categoryId:'food'},400);
   const manual=await call('/batches/manual','POST',{date:todayISO(),amountCents:1234,categoryId:'other',evidence:'票据'},201);
-  assert.equal((await confirm(manual,[1])).totalCents,1234);
+  const manualReceipt=await confirm(manual,[1]);
+  assert.equal(manualReceipt.totalCents,1234);
+  assert.equal(manualReceipt.transactions[0].note,'票据');
+  // 空备注保持为空，不再写入“手动录入 金额”形式的校验证据。
+  const emptyNote=await call('/batches/manual','POST',{date:todayISO(),amountCents:500,categoryId:'other',evidence:''},201);
+  assert.equal((await confirm(emptyNote,[1])).transactions[0].note,'');
 });
 
 test('混合日期、隐私号码及真实模型适配器的可替换边界',async () => {

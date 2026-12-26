@@ -126,7 +126,13 @@ export default function BudgetPage({ month, onSaved, showToast }) {
 
   const applySuggestion = () => {
     if (!suggestion) return;
+    const suggestedTotal = suggestion.categories.reduce(
+      (sum, c) => sum + (c.amountCents || 0),
+      0
+    );
     setCategories(suggestion.categories);
+    // 采用建议后总预算以建议分类合计为准，避免滑块/总额与保存金额不一致。
+    setTotalCents(suggestedTotal);
     setAiNote(suggestion.note || '');
     setSource(suggestion.source);
     setSuggestion(null);
@@ -155,6 +161,8 @@ export default function BudgetPage({ month, onSaved, showToast }) {
       onSaved?.();
     } catch (err) {
       showToast?.(err.message);
+      // 409 说明其他页面已保存新版本：重新加载预算，避免继续用旧 version 重试。
+      if (err.status === 409) setReloadKey((k) => k + 1);
     } finally {
       setSaving(false);
     }

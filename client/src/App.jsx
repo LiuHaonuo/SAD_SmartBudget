@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Header from './components/Header';
 import BottomNav from './components/BottomNav';
 import Toast from './components/Toast';
@@ -24,6 +24,13 @@ export default function App() {
   }, []);
 
   const refresh = useCallback(() => setRefreshKey((key) => key + 1), []);
+
+  useEffect(() => {
+    // 离线队列同步成功（哪怕当前不在记账页）也要让当前页面重新获取最新摘要/流水。
+    const onSynced = () => refresh();
+    window.addEventListener('budget-sync', onSynced);
+    return () => window.removeEventListener('budget-sync', onSynced);
+  }, [refresh]);
 
   const navigate = (next) => {
     setTab(next);

@@ -119,6 +119,7 @@ inTransaction(db, () => {
       category_id TEXT,
       date TEXT NOT NULL,
       evidence TEXT NOT NULL,
+      note TEXT,
       confidence REAL NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
       status TEXT NOT NULL CHECK (status IN ('valid', 'needs_info', 'saved')),
       reason TEXT,
@@ -146,6 +147,9 @@ inTransaction(db, () => {
     SELECT month,category_id,threshold,'legacy:'||id,month||':'||category_id||':'||threshold,'legacy:'||id,created_at
     FROM alert_log;
   `);
+  // 旧库升级：手动候选的真实备注单列保存，不再把校验证据（含金额）当作交易备注。
+  const itemColumns = db.prepare('PRAGMA table_info(entry_items)').all().map(c => c.name);
+  if (!itemColumns.includes('note')) db.exec('ALTER TABLE entry_items ADD COLUMN note TEXT');
 });
 export function cleanup() {
   inTransaction(db, () => {

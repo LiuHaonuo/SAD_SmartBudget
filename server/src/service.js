@@ -43,6 +43,7 @@ function itemFromRow(row) {
     categoryName: row.category_id ? CATEGORY_MAP.get(row.category_id)?.name : '待确认',
     date: row.date,
     evidence: row.evidence,
+    note: row.note ?? null,
     confidence: row.confidence,
     status: row.status,
     reason: row.reason
@@ -149,6 +150,8 @@ export class LedgerService {
     const now = nowIso();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const normalized = normalizeCandidates(candidates, { source });
+    // 手动表单的 input 就是用户真实备注；规则/LLM 不保存原文备注，避免原文落库。
+    const manualNote = source === 'manual' ? String(input ?? '').trim().slice(0, 120) : null;
 
     inTransaction(this.db, () => {
       this.db.prepare(`
@@ -168,8 +171,8 @@ export class LedgerService {
       );
       const insert = this.db.prepare(`
         INSERT INTO entry_items
-          (batch_id, item_id, amount_cents, category_id, date, evidence, confidence, status, reason)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (batch_id, item_id, amount_cents, category_id, date, evidence, note, confidence, status, reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       normalized.forEach((item, index) => {
         insert.run(
@@ -179,6 +182,7 @@ export class LedgerService {
           item.categoryId,
           item.date,
           source === 'manual' ? item.evidence : safeEvidence(item),
+          manualNote,
           item.confidence,
           item.status,
           item.reason
@@ -234,7 +238,8 @@ export class LedgerService {
   }
 
   createManualBatch({ amountCents, categoryId, date = todayISO(), evidence = '手动录入' }) {
-    const note = String(evidence || '手动录入').trim().slice(0, 120);
+    // 用户填写的备注单独保存；空备注保持为空，不再被“手动录入 25”或金额证据污染。
+    const note = String(evidence ?? '').trim().slice(0, 120);
     const amount = Number(amountCents) / 100;
     return this.createBatch([{
       amountCents,
@@ -261,6 +266,9 @@ export class LedgerService {
     if (!Array.isArray(items) || items.length < 1 || items.length > 5) {
       throw new HttpError(400, 'INVALID_ITEMS', '批次必须保留 1–5 个条目');
     }
+    if (items.some((item) => !Number.isInteger(item?.itemId) || item.itemId < 1)) {
+      throw new HttpError(400, 'INVALID_ITEMS', '条目编号必须为正整数');
+    }
 
     const oldIds = this.db.prepare(
       'SELECT item_id FROM entry_items WHERE batch_id = ? ORDER BY item_id'
@@ -271,6 +279,7 @@ export class LedgerService {
     }
 
     const stored = this.getBatch(batchId).items;
+    const noteById = new Map(stored.map((item) => [item.itemId, item.note ?? null]));
     const candidates = items.map((item, index) => item.reviewed === false ? stored.find(old => old.itemId === item.itemId) : ({
       ...item,
       // 用户显式提交修正，才清除前一次的失败状态，再完整执行校验。
@@ -303,7 +312,7 @@ export class LedgerService {
 
       const update = this.db.prepare(`
         UPDATE entry_items
-        SET amount_cents = ?, category_id = ?, date = ?, evidence = ?,
+        SET amount_cents = ?, category_id = ?, date = ?, evidence = ?, note = ?,
             confidence = ?, status = ?, reason = ?
         WHERE batch_id = ? AND item_id = ?
       `);
@@ -313,6 +322,7 @@ export class LedgerService {
           item.categoryId,
           item.date,
           previous.source === 'manual' ? item.evidence : safeEvidence(item),
+          noteById.get(item.itemId) ?? null,
           item.confidence,
           item.status,
           item.reason,
@@ -364,6 +374,9 @@ export class LedgerService {
 
   putBudget({ month = currentMonth(), totalCents, categories, expectedVersion, source = 'manual' }) {
     assertMonth(month);
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      throw new HttpError(400, 'INVALID_EXPECTED_VERSION', 'expectedVersion 必须是非负整数，用于预算乐观锁');
+    }
     if (!Number.isInteger(totalCents) || totalCents < 0 || totalCents > MAX_AMOUNT_CENTS) {
       throw new HttpError(400, 'INVALID_BUDGET', '预算总额必须是非负整数分');
     }
@@ -394,7 +407,7 @@ export class LedgerService {
           return { budget:saved, summary:this.getSummary(month), newAlerts:[] };
         }
       }
-      if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
+      if (expectedVersion !== currentVersion) {
         throw new HttpError(409, 'BUDGET_VERSION_CONFLICT', '预算已被其他页面修改，请刷新后重试');
       }
       let budgetId;
@@ -628,7 +641,7 @@ export class LedgerService {
           row.amount_cents,
           row.category_id,
           row.date,
-          batch.source === 'manual' ? row.evidence : '',
+          batch.source === 'manual' ? (row.note ?? row.evidence) : '',
           batch.source,
           nowIso(), nowIso()
         );

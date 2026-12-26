@@ -1,10 +1,29 @@
 const BASE = '/api';
+const REQUEST_TIMEOUT_MS = 10000;
 
 async function request(path, options = {}) {
-  const response = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+      signal: options.signal ?? controller.signal
+    });
+  } catch (cause) {
+    // 统一转成中文网络错误并保留“无 status”的特征，离线队列据此保留 pending 重试。
+    const error = new Error(timedOut ? '请求超时，请检查网络后重试' : '网络连接失败，请检查网络后重试');
+    error.cause = cause;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 
   const isJson = response.headers.get('content-type')?.includes('application/json');
   const data = isJson ? await response.json() : null;
@@ -34,9 +53,14 @@ export const api = {
       localStorage.setItem(key,JSON.stringify({at:Date.now(),summary}));
       return summary;
     } catch (error) {
-      const saved = JSON.parse(localStorage.getItem(key) || 'null');
-      if (error.status || !saved) throw error;
-      return {...saved.summary,cachedAt:saved.at};
+      if (error.status) throw error;
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || 'null');
+        if (saved?.summary) return { ...saved.summary, cachedAt: saved.at };
+      } catch {
+        // 缓存损坏时回退到原始网络错误，不把 JSON 解析异常暴露给页面。
+      }
+      throw error;
     }
   },
 

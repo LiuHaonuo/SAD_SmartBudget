@@ -1,6 +1,27 @@
 import { api } from './api';
 
 const STORAGE_KEY = 'smartbudget.offlineManual.v1';
+let lastSyncNotice = null;
+
+function tomorrowInShanghai() {
+  const date = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function isValidOfflineDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime())
+    && parsed.toISOString().slice(0, 10) === value
+    && value <= tomorrowInShanghai();
+}
+
+export function consumeOfflineSyncNotice() {
+  const notice = lastSyncNotice;
+  lastSyncNotice = null;
+  return notice;
+}
 
 function createOperationId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -88,6 +109,9 @@ export function enqueueOfflineManual({ amountCents, categoryId, date, note = '' 
   }
   if (!categoryId) throw new Error('请选择分类');
   if (!date) throw new Error('请选择日期');
+  if (!isValidOfflineDate(String(date))) {
+    throw new Error('日期必须有效且不晚于明天，请修正后再保存');
+  }
 
   const entry = {
     operationId: createOperationId(),
@@ -124,23 +148,18 @@ function scheduleNextSync() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   const pending = getOfflineManualQueue().filter((item) => item.status === 'pending');
   if (pending.length === 0) return;
+  // 只按队首 pending 计算退避：前序记录仍在退避时不能越过它先提交后续记录。
+  const head = pending[0];
   const now = Date.now();
-  let minDelay = Infinity;
-  for (const item of pending) {
-    if (item.attempts === 0) {
-      minDelay = 0;
-      break;
-    }
-    const backoffMs = Math.min(30000, 1000 * Math.pow(2, Math.min(item.attempts - 1, 5)));
-    const elapsed = now - (item.lastAttemptAt || 0);
-    const remain = Math.max(0, backoffMs - elapsed);
-    if (remain < minDelay) minDelay = remain;
+  let delay = 0;
+  if (head.attempts > 0 && head.lastAttemptAt > 0) {
+    const backoffMs = Math.min(30000, 1000 * Math.pow(2, Math.min(head.attempts - 1, 5)));
+    delay = Math.max(0, backoffMs - (now - head.lastAttemptAt));
   }
-  if (minDelay === Infinity) return;
   retryTimer = setTimeout(() => {
     retryTimer = null;
     syncOfflineManualQueue({ auto: true }).catch(() => {});
-  }, minDelay);
+  }, delay);
 }
 
 export function syncOfflineManualQueue(options = {}) {
@@ -180,7 +199,8 @@ async function runSync({ force = false, auto = false } = {}) {
     if (!force && current.attempts > 0 && current.lastAttemptAt > 0) {
       const backoffMs = Math.min(30000, 1000 * Math.pow(2, Math.min(current.attempts - 1, 5)));
       if (Date.now() - current.lastAttemptAt < backoffMs) {
-        continue;
+        // 保持“按保存顺序发送”：队首仍在退避时，后续 pending 不得抢先提交。
+        break;
       }
     }
 
@@ -245,11 +265,23 @@ async function runSync({ force = false, auto = false } = {}) {
     }
   }
 
-  if (syncedCount > 0) {
-    notifySynced();
-  }
-
   const summary = getOfflineManualSummary();
+  const result = {
+    syncedCount,
+    totalCents,
+    alerts,
+    pendingCount: summary.pendingCount,
+    failedCount: summary.failedCount
+  };
+
+  if (syncedCount > 0) {
+    // 自动同步也要把结果（尤其首次生成的告警）通知到当前页面，并保留到下次进入记账页查看。
+    lastSyncNotice = result;
+    notifySynced();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('offline-manual-sync', { detail: result }));
+    }
+  }
 
   if (blockingError) {
     const error = new Error(blockingError.message || '网络尚未恢复，待同步记录已保留。');
@@ -259,13 +291,7 @@ async function runSync({ force = false, auto = false } = {}) {
     throw error;
   }
 
-  return {
-    syncedCount,
-    totalCents,
-    alerts,
-    pendingCount: summary.pendingCount,
-    failedCount: summary.failedCount
-  };
+  return result;
 }
 
 if (typeof window !== 'undefined') {
